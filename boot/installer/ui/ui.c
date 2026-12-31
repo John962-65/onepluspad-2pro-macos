@@ -43,7 +43,8 @@ enum {
     S_SIZES, S_CHANGE, S_LINUX_LATER, S_MINUTES, S_HOLD, S_STARTING, S_INSTALLING, S_UPDATING, S_RESTORING, S_ETA_MIN,
     S_CHANGE_NETWORK, S_STOPPING_DOWNLOAD,
     S_ETA_LESS, S_CHARGER, S_DONE, S_RESTORED, S_DONE_INSTALLER, S_INSTALLER_REBOOT_NOTE, S_REBOOT, S_REBOOT_ANDROID,
-    S_REBOOT_MENU, S_REBOOT_IN, S_REBOOTING, S_UNMARKED, S_SLOT_B, S_CHECK_UPDATE, S_CHECKING, S_UP_TO_DATE, S_CHECK_ERR,
+    S_REBOOT_MENU, S_REBOOT_TO_MENU, S_REBOOT_IN, S_REBOOTING, S_UNMARKED, S_SLOT_B,
+    S_CHECK_UPDATE, S_CHECKING, S_UP_TO_DATE, S_CHECK_ERR,
     S_ERR_TITLE, S_ERR_STEP, S_ERR_HELP_LOG, S_ERR_HELP, S_RETRY, S_POWEROFF, S_POWERING_OFF, S_HOST_BUSY_TITLE,
     S_HOST_BUSY_NOTE, S_FILLING, S_PRESS_POWER, S_COUNT
 };
@@ -133,13 +134,17 @@ static const char *const STR[S_COUNT][2] = {
     [S_CHARGER] = { "请接上充电器，完成前不要关机。", "Keep the charger connected and do not power off until it finishes." },
     [S_DONE] = { "安装完成", "Installation complete" },
     [S_RESTORED] = { "已恢复 Android", "Android restored" },
-    [S_DONE_INSTALLER] = { "安装环境已更新", "Installer updated" },
-    [S_INSTALLER_REBOOT_NOTE] = { "重启后会打开启动菜单，请选择“安装与更新”继续。没有选择时，平板照常启动默认系统。",
-                                  "The boot menu opens after the restart. Choose \"Install and update\" to continue; "
-                                  "without a choice, the default system starts as usual." },
+    [S_DONE_INSTALLER] = { "第 1 步（共 2 步）· 安装环境已更新", "Step 1 of 2 · Installer updated" },
+    [S_INSTALLER_REBOOT_NOTE] = { "洱海版本尚未更新。\n"
+                                  "重启后，在启动菜单选择“安装与更新”，再选“更新到…”并按住开始。\n"
+                                  "未选择时会启动默认系统。稍后重启时按住音量键可重新打开菜单，继续第 2 步。",
+                                  "Your installed version of Erhai hasn't changed.\n"
+                                  "Choose \"Install and update\" in the boot menu, then \"Update to…\" and hold to start.\n"
+                                  "If the default system starts, hold a volume key at the next restart to reopen the menu." },
     [S_REBOOT] = { "重启进入 macOS", "Restart into macOS" },
     [S_REBOOT_ANDROID] = { "重启进入 Android", "Restart into Android" },
     [S_REBOOT_MENU] = { "重启", "Restart" },
+    [S_REBOOT_TO_MENU] = { "重启到启动菜单", "Restart to boot menu" },
     [S_REBOOT_IN] = { "%d 秒后自动重启", "Restarting in %d s" },
     [S_REBOOTING] = { "正在重启…", "Restarting…" },
     [S_CHECK_UPDATE] = { "检查新版本", "Check for update" },
@@ -1519,8 +1524,8 @@ static void build_done(const cJSON *m)
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     }
     box(col, 0, 0, 1, 60, -1, -1, 0, 0);
-    done_reboot = button(col, 720, 150, T(slot_b || installer ? S_REBOOT_MENU : restored ? S_REBOOT_ANDROID : S_REBOOT),
-                         1, on_reboot, NULL);
+    int label = slot_b ? S_REBOOT_MENU : installer ? S_REBOOT_TO_MENU : restored ? S_REBOOT_ANDROID : S_REBOOT;
+    done_reboot = button(col, 720, 150, T(label), 1, on_reboot, NULL);
 }
 
 /* ---- error ---- */

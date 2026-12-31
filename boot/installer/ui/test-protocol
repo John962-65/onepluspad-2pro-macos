@@ -100,13 +100,14 @@ def main():
         {'screen': 'progress', 'percent': 10, 'eta_s': None, 'steps': [
             {'id': 'download', 'state': 'active', 'done_bytes': 1, 'total_bytes': 2, 'rate_bps': None}]},
         {'tap': '更换网络或代理'},
-        {'screen': 'done', 'reboot_in': 2}, {'tap': '重启进入 macOS'}, {'tap': '正在重启…'}, {'wait': 2500},
+        {'screen': 'done', 'mode': 'update', 'reboot_in': 2}, {'tap': '安装完成'}, {'tap': '重启进入 macOS'},
+        {'tap': '正在重启…'}, {'wait': 2500},
         {'screen': 'done', 'reboot_in': 2}, {'wait': 1500}, {'tap': '1 秒后自动重启'}, {'wait': 1000}, {'tap': '正在重启…'},
         *(step for m, versions in zip(changes, ['27.3 (26C62) → 27.3.1 (26C91)', '27.3.1 (26C91)'])
           for step in (m, {'tap': f'macOS {versions}，需要两段各 24 GiB 的空闲空间'})),
         *restore,
-        *(step for m, label in zip(environment, ('更新安装环境到 0.15.0', '正在更新', '安装环境已更新'))
-          for step in (m, {'tap': label})), {'tap': '重启'},
+        *(step for m, label in zip(environment, ('更新安装环境到 0.15.0', '正在更新', '第 1 步（共 2 步）· 安装环境已更新'))
+          for step in (m, {'tap': label})), {'tap': '重启到启动菜单'}, {'tap': '正在重启…'},
         errors[0], {'tap': '重试'}, errors[1], {'tap': '关机'}, {'tap': '正在关机…'},
         first['charging'], {'tap': '76%'}, {'tap': '正在充电  ·  Charging'}, {'tap': '按电源键开机  ·  Press the power button to start'},
         dict(first['charging'], filling=False), {'tap': '已接电源  ·  power connected'},
