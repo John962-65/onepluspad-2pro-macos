@@ -53,9 +53,14 @@ REQUIRED = (*REQUIRED_RELEASE, *DEV_BINARIES)
 
 
 def install_entries(directory, development=False):
+    def fail(error):
+        # Skipping a directory would let us stamp an incomplete archive as current.
+        raise error
+
     executables = set(BINARIES + (DEV_BINARIES if development else ()))
     entries = []
-    for p in sorted(directory.rglob('*')):
+    paths = (root / name for root, _, files in directory.walk(on_error=fail) for name in files)
+    for p in sorted(paths):
         if not p.is_file():
             continue
         rel = p.relative_to(directory).as_posix()
@@ -216,9 +221,10 @@ def artifacts(output, inputs, build, development=False):
     pin = erhaistatus_pin()
     build['stage_file'](pin, inputs, work / pin['filename'])
     build['graphics_compile'](output, inputs, 'utilities.py', build['container_image'](inputs, output))
+    entries = install_entries(root)
     tar_tmp = work / 'install.tar.tmp'
     with tarfile.open(tar_tmp, 'w') as tar:
-        for path, mode in install_entries(root):
+        for path, mode in entries:
             path.chmod(mode)
             info = tar.gettarinfo(path, arcname=path.relative_to(root).as_posix())
             info.uid = info.gid = info.mtime = 0

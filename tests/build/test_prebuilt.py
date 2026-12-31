@@ -141,6 +141,36 @@ class PrebuiltTests(unittest.TestCase):
         self.prebuilt['pack'](src_out, inputs, dist, self.build, build_missing=False)
         return src_out, inputs, dist
 
+    def test_utility_scan_error_preserves_archive(self):
+        utilities = runpy.run_path(str(REPO / 'tools/build-support/utilities.py'))
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            work = output / 'utilities'
+            work.mkdir()
+            archive = work / 'install.tar'
+            archive.write_bytes(b'previous')
+            signatures = work / 'install/App.app/Contents/_CodeSignature'
+
+            def compile_utilities(*args):
+                signatures.mkdir(parents=True)
+                (signatures / 'CodeResources').write_bytes(b'signature')
+
+            build = dict(graphics_compile=compile_utilities, stage_file=lambda *args: None, container_image=lambda *args: None)
+            scandir = os.scandir
+            failure = PermissionError('cannot list signatures')
+
+            def scan(path):
+                if not isinstance(path, int) and Path(path) == signatures:
+                    raise failure
+                return scandir(path)
+
+            with patch.object(os, 'scandir', scan), self.assertRaises(PermissionError) as caught:
+                utilities['artifacts'](output, output / 'inputs', build)
+            self.assertIs(caught.exception, failure)
+            self.assertEqual(archive.read_bytes(), b'previous')
+            self.assertFalse((work / '.utilities-version').exists())
+            self.assertFalse((work / 'install.tar.tmp').exists())
+
     def test_pack_verify_and_hydrate_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
