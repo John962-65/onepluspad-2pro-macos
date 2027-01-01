@@ -354,6 +354,8 @@ int main(int argc, char **argv)
     else {
 #ifdef ERHAI_UI_DEVICE
         device_init();
+        /* efifb has no fb_blank callback, so FBIOBLANK can leave the backlight off. */
+        light(1);
 #else
         fprintf(stderr, "this build only runs --headless\n");
         return 2;

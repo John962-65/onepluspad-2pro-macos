@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Act as the backend: build the headless front end with AddressSanitizer, feed it every message of
 the protocol (samples.jsonl plus malformed ones), drive it with taps on its own labels and keys, and
-check that every action comes out once and in order.
+check that every action comes out once and in order. Also exercise device startup with a simulated framebuffer.
 
 test-protocol OUTDIR [INPUTS]"""
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 
@@ -29,11 +30,46 @@ PASSWORD = {'tap': [2356, 540]}
 PROXY = {'tap': [2506, 790]}
 
 
+def device_startup(out, cc):
+    """Run the device path against a framebuffer that rejects FBIOBLANK and a log of backlight writes."""
+    obj = out / 'obj-startup'
+    runpy.run_path(str(UI / 'build'))['ninja'](
+        obj, out / 'src', UI, cc, '-DERHAI_UI_DEVICE',
+        '-Wl,--gc-sections,--wrap=glob,--wrap=open,--wrap=ioctl,--wrap=ui_init -lm -lpthread', [UI / 'tests/startup.c'])
+    subprocess.run(['ninja', '-C', obj], check=True, stdout=subprocess.DEVNULL)
+    panel = obj / 'sys/class/backlight/panel'
+    panel.mkdir(parents=True, exist_ok=True)
+    power, brightness, fb = panel / 'bl_power', panel / 'brightness', obj / 'fb'
+    brightness.write_text('1433\n')
+    with fb.open('wb') as f:
+        f.truncate(800 * 480 * 4)
+
+    def check(args, initial, writes, code=0):
+        if initial:
+            power.write_text(initial)
+        else:
+            power.unlink(missing_ok=True)
+        run = subprocess.run([obj / 'erhai-installer-ui', *args], cwd=obj, input='', text=True, capture_output=True,
+                             env=dict(os.environ, ERHAI_UI_FB='/dev/fb0'))
+        got = power.read_text() if power.exists() else ''
+        if run.returncode != code or got != initial + writes or brightness.read_text() != '1433\n':
+            sys.exit(f'UI startup {args} from {initial!r}: exit {run.returncode}, bl_power {got!r}\n{run.stderr}')
+
+    check([], '4\n', '0\n')
+    check(['--charging'], '4\n', '0\n')
+    check(['--headless'], '4\n', '')
+    check([], '0\n', '0\n')
+    check([], '', '')
+    fb.unlink()
+    check([], '4\n', '', 1)
+
+
 def main():
     out = Path(sys.argv[1]).resolve()
     inputs = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else out / 'inputs'
     env = dict(os.environ, CC='cc -fsanitize=address,undefined -fno-sanitize-recover=all -g')
     subprocess.run([UI / 'build', '--host', '--inputs', inputs, out], check=True, env=env, stdout=subprocess.DEVNULL)
+    device_startup(out, env['CC'])
     samples = [json.loads(line) for line in (UI / 'samples.jsonl').read_text().splitlines() if line.strip()]
     first = {}
     for msg in samples:
