@@ -173,9 +173,10 @@ def parse(text):
 def validate(table):
     """The kind of layout TABLE has. Its partitions may have been resized since plan() made them: whole GiB, alignment
     and adjacency are plan()'s, not asked here."""
-    need(table.sectors >= MIN_DISK_SECTORS and table.last == table.sectors - 6,
-         'Only supported UFS disk geometries (>= 256 GB) are accepted; the disk has '
-         + geometry(table.sectors, SECTOR, table.last))
+    actual = geometry(table.sectors, SECTOR, table.last)
+    need(table.sectors >= MIN_DISK_SECTORS, f'Expected at least {MIN_DISK_SECTORS} sectors on the UFS disk. The disk has {actual}')
+    last_usable = table.sectors - 6
+    need(table.last == last_usable, f'Expected the last usable sector to be {last_usable}. The disk has {actual}')
     need([p.number for p in table.parts] == list(range(1, len(table.parts) + 1)), 'Unexpected partition numbering')
     need(len({p.name for p in table.parts}) == len(table.parts), 'Duplicate partition names')
     model = identify(table)

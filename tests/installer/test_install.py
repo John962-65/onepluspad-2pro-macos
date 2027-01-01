@@ -46,6 +46,7 @@ from layout import (  # noqa: E402
     TYPES,
     VARIANTS,
     MACOS_NAME,
+    MIN_DISK_SECTORS,
     Partition,
     Table,
     commands,
@@ -3142,11 +3143,21 @@ class Models(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Protected partition 13 differs'):
             validate(moved)
 
+    def test_same_capacity_with_a_different_last_usable_sector(self):
+        # OPD2415 in #1268 has the sector count of the 256 GB disk in #322.
+        stock = model_stock_table(MODEL_SUPER_LAST['opd2415'])
+        table = replace(stock, sectors=61716480, last=61716474,
+                        parts=stock.parts[:-1] + [replace(stock.parts[-1], last=61716474)])
+        self.assertEqual(validate(table), 'stock')
+        with self.assertRaisesRegex(ValueError, 'Expected the last usable sector to be 61716474.*61716477$'):
+            validate(replace(table, last=61716477))
+
     def test_a_refused_disk_is_named_by_its_numbers(self):
         # Another logical unit of the UFS, a disk with a shortened table, and a USB disk.
         table = model_stock_table(MODEL_SUPER_LAST['opd2413'])
-        for sectors, last in ((634880, 634874), (table.sectors, table.last - 1)):
-            with self.assertRaisesRegex(ValueError, f'has {sectors} sectors of 4096 bytes, the last usable one {last}$'):
+        for sectors, last, reason in ((634880, 634874, f'at least {MIN_DISK_SECTORS} sectors'),
+                                      (table.sectors, table.last - 1, f'last usable sector to be {table.last}')):
+            with self.assertRaisesRegex(ValueError, f'{reason}.*has {sectors} sectors of 4096 bytes, the last usable one {last}$'):
                 validate(replace(table, sectors=sectors, last=last))
         usb = captured(table).replace('4096/4096', '512/512')
         with self.assertRaisesRegex(ValueError, f'has {table.sectors} sectors of 512 bytes, the last usable one {table.last}$'):
