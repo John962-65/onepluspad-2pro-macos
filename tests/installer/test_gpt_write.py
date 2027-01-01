@@ -3,11 +3,13 @@
 """A partition table written by gpt_write.py over sgdisk's own, with the power going after each of its writes."""
 from pathlib import Path
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/installer'))
 import gpt_write
@@ -64,6 +66,24 @@ class Write(unittest.TestCase):
                     pass
             seen += self.moved()
         self.assertEqual(seen, ['40959', '40959', '40959', '81919', '81919'])
+
+    def test_the_headers_must_point_at_each_other_before_either_copy_is_written(self):
+        before = self.disk.read_bytes()
+        backup = self.disk.with_name('gpt')
+        self.sgdisk(*NEW, '--pretend', f'--backup={backup}')
+        for at, other in ((1, 2), (2, len(before) // gpt_write.SAVED - 1)):
+            with self.subTest(header=at):
+                saved = bytearray(backup.read_bytes())
+                header = memoryview(saved)[at * gpt_write.SAVED:]
+                size, = struct.unpack_from('<I', header, 12)
+                struct.pack_into('<Q', header, 32, other)
+                struct.pack_into('<I', header, 16, 0)
+                struct.pack_into('<I', header, 16, zlib.crc32(header[:size]))
+                with mock.patch.object(Path, 'read_bytes', return_value=saved), \
+                        mock.patch.object(os, 'pwrite', side_effect=AssertionError('unexpected GPT write')), \
+                        self.assertRaisesRegex(ValueError, 'point at each other'):
+                    gpt_write.write(self.disk, NEW)
+                self.assertEqual(self.disk.read_bytes(), before)
 
     def test_a_table_sgdisk_did_not_save_whole_is_not_written(self):
         before = self.disk.read_bytes()

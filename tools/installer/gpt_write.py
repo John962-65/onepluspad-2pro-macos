@@ -18,16 +18,20 @@ SAVED = 512   # sgdisk --backup: the protective MBR, the two headers and the ent
 
 def copies(saved):
     """The table's copies in what sgdisk --backup wrote, the one at the end of the disk first: [(sector, bytes)] each, the header last."""
-    found = []
+    found, locations = [], []
     for at in (2, 1):
         header = saved[at * SAVED:(at + 1) * SAVED]
-        magic, _, size, crc, _, own, _, _, _, _, first, count, entry, entries_crc = struct.unpack_from('<8sIIIIQQQQ16sQIII', header)
+        magic, _, size, crc, _, own, other, _, _, _, first, count, entry, entries_crc = struct.unpack_from('<8sIIIIQQQQ16sQIII', header)
         entries = saved[3 * SAVED:3 * SAVED + count * entry]
         if magic != b'EFI PART' or zlib.crc32(header[:16] + bytes(4) + header[20:size]) != crc or zlib.crc32(entries) != entries_crc:
             raise ValueError('sgdisk saved no whole partition table')
         found.append([(first, entries), (own, header)])
-    if not found[0][1][0] > found[1][1][0] == 1:
+        locations.append((own, other))
+    (backup, backup_other), (primary, primary_other) = locations
+    if not backup > primary == 1:
         raise ValueError('sgdisk saved the two copies at other places')
+    if backup_other != primary or primary_other != backup:
+        raise ValueError('the two GPT headers do not point at each other')
     return found
 
 
