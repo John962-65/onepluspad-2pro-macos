@@ -155,13 +155,17 @@ class Asset(http.server.BaseHTTPRequestHandler):
         if server.refuse or at >= len(server.content):
             self.send_error(server.refuse or 416)
             return
+        if not server.ranges and len(server.asked) <= server.empty:
+            end = 0
         self.send_response(206 if server.ranges else 200)
         if server.sized:
             self.send_header('Content-Length', str(end - at))
         else:
             self.close_connection = True
         if server.ranges:
-            self.send_header('Content-Range', f'bytes {at}-{end - 1}/{len(server.content)}')
+            value = getattr(server, 'content_range', f'bytes {at}-{end - 1}/{len(server.content)}')
+            if value is not None:
+                self.send_header('Content-Range', value)
         self.end_headers()
         self.wfile.write(server.content[at:min(end, at + server.each)])
 
@@ -173,6 +177,7 @@ class ReleaseAssets(unittest.TestCase):
     def setUp(self):
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Asset)
         self.server.content, self.server.each, self.server.ranges, self.server.sized = os.urandom(1 << 20), 1 << 30, True, True
+        self.server.empty = 0
         self.server.refuse, self.server.asked, self.server.silent, self.server.answers = None, [], 0, 1 << 30
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -228,6 +233,37 @@ class ReleaseAssets(unittest.TestCase):
         (self.dir / 'asset').rename(self.dir / 'asset.part')
         self.server.asked.clear()
         self.fetched([1 << 20])
+
+    def test_a_range_refused_at_zero_is_not_the_end_of_a_file(self):
+        self.server.refuse = 416
+        with self.assertRaisesRegex(OSError, 'HTTP Error 416'):
+            self.get()
+        self.assertEqual(self.server.asked, [0])
+        self.assertFalse((self.dir / 'asset').exists())
+
+    def test_a_partial_response_without_a_file_size_reports_a_network_error(self):
+        self.server.content = b'x'
+        for header in (None, 'bytes 0-0/*'):
+            with self.subTest(header=header):
+                self.server.content_range = header
+                self.server.asked.clear()
+                with self.assertRaisesRegex(OSError, '206.*Content-Range'):
+                    self.get()
+                self.assertEqual(self.server.asked, [0] * self.aea.RETRIES)
+                self.assertFalse((self.dir / 'asset').exists())
+
+    def test_an_empty_response_is_tried_again(self):
+        self.server.ranges, self.server.empty = False, 1
+        self.fetched([0, 0])
+
+    def test_repeated_empty_responses_without_a_length_do_not_publish_a_file(self):
+        self.server.ranges = self.server.sized = False
+        self.server.empty = self.aea.RETRIES
+        sums = self.dir / 'PREBUILT-SHA256SUMS'
+        with self.assertRaisesRegex(OSError, 'empty response'):
+            ASSEMBLY['download'](self.url, sums, ASSEMBLY['Progress'](None, 'download', 0), lambda part: None)
+        self.assertEqual(self.server.asked, [0] * self.aea.RETRIES)
+        self.assertFalse(sums.exists())
 
     def test_a_server_without_ranges_sends_it_again(self):
         self.server.ranges = False

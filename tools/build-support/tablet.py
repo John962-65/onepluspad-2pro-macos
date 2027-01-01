@@ -201,13 +201,17 @@ class Piece(threading.Thread):
         try:
             stream = urllib.request.urlopen(request, timeout=120)
         except urllib.error.HTTPError as error:
-            if error.code != 416:
+            error.close()
+            if error.code != 416 or at == 0:
                 raise
             self.end = self.size = at   # nothing after what is here
             return
         with stream:
             if stream.status == 206:
-                self.size = int(stream.headers['Content-Range'].rpartition('/')[2])
+                try:
+                    self.size = int(stream.headers.get('Content-Range', '').rpartition('/')[2])
+                except ValueError as error:
+                    raise ConnectionError('HTTP 206 without a file size in Content-Range') from error
                 self.end = min(self.size, self.first + PIECE)
                 skip = 0
             else:   # a server without ranges sends the whole file
@@ -222,6 +226,8 @@ class Piece(threading.Thread):
                     self.data += block
         if self.end is not None and self.first + len(self.data) < self.end:
             raise ConnectionError(f'the connection closed after {self.first + len(self.data)} of {self.size} bytes')
+        if self.first == 0 and not self.data:
+            raise ConnectionError('empty response at the start of the download')
 
     def run(self):
         while True:
