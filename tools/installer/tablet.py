@@ -143,6 +143,20 @@ def attribute(path):
         return ''
 
 
+def esp_tree(root):
+    """List the whole tree before copying or deleting anything. Path.rglob silently skips unreadable directories."""
+    paths, pending = [], [root]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                directory = entry.is_dir(follow_symlinks=False)
+                if directory:
+                    pending.append(path)
+                paths.append((path, directory, entry.is_file()))
+    return sorted(paths)
+
+
 class Events:
     """What the setup server shows; the transactions call it as they go."""
 
@@ -435,10 +449,10 @@ class TabletInstaller(main.Installer):
     def drop_others(root, *kept):
         """Remove everything on the ESP but the files and directories KEPT."""
         kept = [rel.casefold() + '/' for rel in kept]   # FAT ignores case
-        for path in sorted(root.rglob('*'), reverse=True):
+        for path, directory, _ in reversed(esp_tree(root)):
             rel = path.relative_to(root).as_posix().casefold() + '/'
             if not any(rel.startswith(name) or name.startswith(rel) for name in kept):
-                path.rmdir() if path.is_dir() else path.unlink()
+                path.rmdir() if directory else path.unlink()
 
     def put(self, root, rel, source):
         """Copy the file SOURCE to REL on the mounted ESP."""
@@ -460,10 +474,11 @@ class TabletInstaller(main.Installer):
         is installed again. backup.json is its last file: a directory without it is no backup."""
         source, kept = self.backup_source, root / BACKUP
         if source and not ((kept / RECORD).is_file() and (kept / RECORD).read_bytes() == (source / RECORD).read_bytes()):
+            files = [p for p, _, regular in esp_tree(source) if regular and p.name != RECORD]
             (kept / RECORD).unlink(missing_ok=True)
             self.channel.run('sync')
             shutil.rmtree(kept, ignore_errors=True)
-            for path in sorted(p for p in source.rglob('*') if p.is_file() and p.name != RECORD):
+            for path in files:
                 if path.parent.name != 'current' or not (source / 'android' / path.name).is_file() or \
                         main.digest(path) != main.digest(source / 'android' / path.name):
                     self.put(root, f'{BACKUP}/{path.relative_to(source).as_posix()}', path)
@@ -781,7 +796,7 @@ class TabletInstaller(main.Installer):
                 if (root / SAVED / rel).is_file():
                     (self.work / rel).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(root / SAVED / rel, self.work / rel)
-            files = {path.relative_to(tree).as_posix(): path for path in sorted(tree.rglob('*')) if path.is_file()}
+            files = {path.relative_to(tree).as_posix(): path for path, _, regular in esp_tree(tree) if regular}
             files.update((rel, local) for local, rel in self.device_files())
             files.update((f'{DIR}/{role}', self.file(role)) for role in ('stage0', 'uefi_esp'))
             menu = files.pop(main.MENU)

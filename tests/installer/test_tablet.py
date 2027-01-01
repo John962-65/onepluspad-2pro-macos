@@ -902,6 +902,80 @@ class TabletFlows(unittest.TestCase):
                 self.assertEqual({name: after[name] for name in after if '/bootloader/' in name}, added)
                 self.assertLessEqual({**before, **added}.items(), after.items())
 
+    def fail_esp_scan(self, app, directory):
+        scan = os.scandir
+
+        def fail(path):
+            # main.backup also lists android while preparing the backup, before the ESP copy.
+            if str(path) == str(directory) and (app.resumed or app.backup_source):
+                raise OSError('cannot scan ' + str(path))
+            return scan(path)
+        with mock.patch('os.scandir', fail), self.assertRaisesRegex(OSError, 'cannot scan'):
+            self.run_installer(app)
+
+    def test_backup_scan_fails_before_replacing_the_record(self):
+        for renew in (False, True):
+            with self.subTest(renew=renew):
+                t = self.tablet(name=f'backup-{renew}')
+                init = self.aux[0]
+                if renew:
+                    self.install('android-macos', t)
+                    init = host.sealed_boot(b'new init_boot_a')
+                    parts = t.root / 'dev/disk/by-partlabel'
+                    (parts / 'boot_a').write_bytes(self.android_boot)
+                    (parts / 'init_boot_a').write_bytes(init)
+                    t.events.clear()
+                before = self.backup(t) if renew else {}
+                app = self.installer(t, 'install', 'android-macos', run=1)
+                self.fail_esp_scan(app, app.work / 'backup/android')
+                self.assertEqual(self.backup(t), before)
+                self.assertEqual(self.boot_a(t), self.android_boot)
+                self.assertNotIn(tablet.STATE, self.esp_files(t))
+                self.assertFalse(any(e[0] in ('erase', 'flash', 'assemble', 'reboot') for e in t.events))
+                self.run_installer(self.installer(t, 'install', 'android-macos', run=2))
+                self.check_installed(t, 'android-macos')
+                self.assertEqual(self.esp_files(t)[tablet.BACKUP + '/android/init_boot_a.img'], init)
+
+    def test_boot_file_and_cleanup_scans_must_finish_before_boot(self):
+        for cleanup in (False, True):
+            with self.subTest(cleanup=cleanup):
+                t = self.tablet(name=f'files-{cleanup}')
+                self.stop_after(self.installer(t, 'install', 'android-macos'), 'assemble:macos')
+                store = t.root / 'espfs' / f'sda{t.table.part("macos_esp").number}'
+                stale = ('old', 'EFI/DARWIN/unused')
+                for rel in stale:
+                    (store / rel).touch()
+                app = self.installer(t, 'install', 'android-macos', run=1)
+                tree = app.path(tablet.ESP_MOUNT) if cleanup else t.assembly.root / 'outputs/esp'
+                self.fail_esp_scan(app, tree / 'EFI/DARWIN')
+                files = self.esp_files(t)
+                self.assertNotIn('files:macos_esp', json.loads(files[tablet.STATE])['completed'])
+                self.assertEqual(main.MENU in files, cleanup)
+                self.assertEqual('EFI/DARWIN/BOOT.BIN' in files, cleanup)
+                for rel in stale:
+                    self.assertIn(rel, files)
+                self.assertNotIn(('flash', 'boot_a'), t.events)
+                self.assertNotIn(('reboot',), t.events)
+                self.assertEqual(self.boot_a(t), self.android_boot)
+                self.run_installer(self.installer(t, 'install', 'android-macos', run=2))
+                self.check_installed(t, 'android-macos')
+                for rel in stale:
+                    self.assertNotIn(rel, self.esp_files(t))
+
+    def test_cleanup_stops_when_an_entry_cannot_be_classified(self):
+        old = self.dir / 'old'
+        old.touch()
+        entry = mock.Mock(path=str(old))
+        entry.name = old.name
+        entry.is_dir.side_effect = OSError('cannot classify entry')
+        entries = mock.MagicMock()
+        entries.__enter__.return_value = entries
+        entries.__iter__.return_value = [entry]
+        with mock.patch('os.scandir', return_value=entries):
+            with self.assertRaisesRegex(OSError, 'cannot classify entry'):
+                tablet.TabletInstaller.drop_others(self.dir)
+        self.assertTrue(old.exists())
+
     def test_a_backup_cut_short_is_made_again(self):
         first, _ = self.install('android-macos', self.tablet(name='whole'))
         whole = self.backup(first)
